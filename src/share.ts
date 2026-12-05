@@ -45,7 +45,7 @@ export async function decodeLook(code: string): Promise<Look | null> {
     let bytes = fromBase64Url(code.slice(1));
     if (kind === COMPRESSED) bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
     else if (kind !== PLAIN) return null;
-    return clean(JSON.parse(new TextDecoder().decode(bytes)));
+    return cleanLook(JSON.parse(new TextDecoder().decode(bytes)));
   } catch {
     return null;
   }
@@ -56,7 +56,7 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.slice(0, MAX_TEXT) : "";
 }
 
-function clean(data: unknown): Look | null {
+export function cleanLook(data: unknown): Look | null {
   if (!data || typeof data !== "object") return null;
   const raw = data as Record<string, unknown>;
   if (!Array.isArray(raw.items)) return null;
