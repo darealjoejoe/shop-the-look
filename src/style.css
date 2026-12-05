@@ -182,6 +182,13 @@ button {
   margin-top: 12px;
 }
 
+/* Shared look */
+.shared {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 40px 20px;
+}
+
 /* Upload */
 .upload {
   display: flex;

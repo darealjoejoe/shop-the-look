@@ -1,24 +1,7 @@
 import "./style.css";
 
-interface LookItem {
-  category: string;
-  name: string;
-  description: string;
-  color: string;
-  brand: string;
-  match: "exact" | "similar";
-  price: number;
-  currency: string;
-  retailer: string;
-  url: string;
-}
-
-interface Look {
-  summary: string;
-  currency: string;
-  total: number;
-  items: LookItem[];
-}
+import { decodeLook, shareLook } from "./share.ts";
+import type { Look } from "./types.ts";
 
 const MAX_SIDE = 1568;
 
@@ -97,6 +80,8 @@ app.innerHTML = `
     </section>
 
     <section class="page" data-page="shop" id="view" hidden></section>
+
+    <section class="page shared" data-page="look" id="shared" hidden></section>
   </main>
   <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
 `;
@@ -105,7 +90,7 @@ const view = app.querySelector<HTMLElement>("#view")!;
 const fileInput = app.querySelector<HTMLInputElement>("#file")!;
 const resetBtn = app.querySelector<HTMLButtonElement>("#reset")!;
 
-type Route = "home" | "shop" | "about";
+type Route = "home" | "shop" | "about" | "look";
 let route: Route = "home";
 
 let busy = false;
@@ -196,7 +181,7 @@ function errorPanel(message: string): string {
   `;
 }
 
-function resultPanel(look: Look): string {
+function resultPanel(look: Look, shared = false): string {
   if (look.items.length === 0) {
     return `
       <p class="label">NO ITEMS FOUND</p>
@@ -211,7 +196,7 @@ function resultPanel(look: Look): string {
         <li class="item">
           <div class="item-top">
             <span class="cat">${esc(item.category.toUpperCase())}</span>
-            <span class="tag ${item.match}">${item.match === "exact" ? "EXACT" : "SIMILAR"}</span>
+            ${item.match === "exact" ? `<span class="tag exact">EXACT</span>` : `<span class="tag">SIMILAR</span>`}
           </div>
           <div class="item-main">
             <div>
@@ -229,13 +214,18 @@ function resultPanel(look: Look): string {
     .join("");
 
   return `
-    <p class="label">${look.items.length} ITEMS</p>
+    <p class="label">${shared ? "SHARED LOOK · " : ""}${look.items.length} ITEMS</p>
     <p class="muted summary">${esc(look.summary)}</p>
     <ul class="items">${rows}</ul>
     <div class="total">
       <span>TOTAL</span>
       <span>${money(look.total, look.currency)}</span>
     </div>
+    ${
+      shared
+        ? `<a class="btn" href="#/shop">SHOP YOUR OWN LOOK</a>`
+        : `<button class="btn" id="share">SHARE THIS LOOK</button>`
+    }
     <p class="hint">Prices come from retailer listings found online and may change.</p>
   `;
 }
@@ -293,6 +283,7 @@ async function start(file: File) {
   }
 
   let panel: string;
+  let look: Look | null = null;
   try {
     const res = await fetch(`${API}/api/analyze`, {
       method: "POST",
@@ -300,7 +291,12 @@ async function start(file: File) {
       body: JSON.stringify({ image }),
     });
     const data = await res.json().catch(() => ({ error: "Unexpected response from server." }));
-    panel = res.ok ? resultPanel(data as Look) : errorPanel(data.error ?? "Request failed.");
+    if (res.ok) {
+      look = data as Look;
+      panel = resultPanel(look);
+    } else {
+      panel = errorPanel(data.error ?? "Request failed.");
+    }
   } catch {
     panel = errorPanel("Network error. Check your connection and try again.");
   }
@@ -308,6 +304,38 @@ async function start(file: File) {
   if (id !== run) return;
   busy = false;
   setPanel(panel);
+  if (look) bindShare(look);
+}
+
+function bindShare(look: Look) {
+  const button = view.querySelector<HTMLButtonElement>("#share");
+  if (!button || look.items.length === 0) {
+    button?.remove();
+    return;
+  }
+  button.addEventListener("click", async () => {
+    const result = await shareLook(look);
+    if (result === "copied") {
+      button.textContent = "LINK COPIED";
+      setTimeout(() => (button.textContent = "SHARE THIS LOOK"), 2000);
+    }
+  });
+}
+
+const sharedView = app.querySelector<HTMLElement>("#shared")!;
+
+async function showShared(code: string) {
+  sharedView.innerHTML = "";
+  const look = await decodeLook(code);
+  if (route !== "look") return;
+  sharedView.innerHTML =
+    look && look.items.length > 0
+      ? resultPanel(look, true)
+      : `
+        <p class="label">LOOK NOT FOUND</p>
+        <p class="muted">This link is broken or incomplete. Ask for the link again, or shop a look of your own.</p>
+        <a class="btn" href="#/shop">UPLOAD A LOOK</a>
+      `;
 }
 
 function setPanel(html: string) {
@@ -343,7 +371,12 @@ function updateReset() {
 
 function render() {
   const hash = location.hash.replace(/^#\/?/, "");
-  route = hash === "shop" || hash === "about" ? hash : "home";
+  if (hash.startsWith("look/")) {
+    route = "look";
+    void showShared(hash.slice("look/".length));
+  } else {
+    route = hash === "shop" || hash === "about" ? hash : "home";
+  }
   app.querySelectorAll<HTMLElement>("[data-page]").forEach((el) => {
     el.hidden = el.dataset.page !== route;
   });
