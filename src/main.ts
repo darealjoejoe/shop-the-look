@@ -1,5 +1,6 @@
 import "./style.css";
 
+import { getSaved, loadSaved, removeSaved, saveLook } from "./saved.ts";
 import { decodeLook, shareLook } from "./share.ts";
 import type { Look } from "./types.ts";
 
@@ -52,6 +53,7 @@ app.innerHTML = `
     <nav class="nav">
       <button class="link" id="reset" hidden>NEW LOOK</button>
       <a class="nav-link" href="#/shop" data-route="shop">SHOP</a>
+      <a class="nav-link" href="#/saved" data-route="saved">SAVED<span id="saved-count"></span></a>
       <a class="nav-link" href="#/about" data-route="about">ABOUT</a>
     </nav>
   </header>
@@ -82,6 +84,8 @@ app.innerHTML = `
     <section class="page" data-page="shop" id="view" hidden></section>
 
     <section class="page shared" data-page="look" id="shared" hidden></section>
+
+    <section class="page" data-page="saved" id="saved" hidden></section>
   </main>
   <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
 `;
@@ -90,7 +94,7 @@ const view = app.querySelector<HTMLElement>("#view")!;
 const fileInput = app.querySelector<HTMLInputElement>("#file")!;
 const resetBtn = app.querySelector<HTMLButtonElement>("#reset")!;
 
-type Route = "home" | "shop" | "about" | "look";
+type Route = "home" | "shop" | "about" | "look" | "saved";
 let route: Route = "home";
 
 let busy = false;
@@ -246,7 +250,9 @@ function errorPanel(message: string): string {
   `;
 }
 
-function resultPanel(look: Look, shared = false): string {
+type PanelMode = "live" | "shared" | "saved";
+
+function resultPanel(look: Look, mode: PanelMode = "live"): string {
   if (look.items.length === 0) {
     return `
       <p class="label">NO ITEMS FOUND</p>
@@ -279,18 +285,19 @@ function resultPanel(look: Look, shared = false): string {
     .join("");
 
   return `
-    <p class="label">${shared ? "SHARED LOOK · " : ""}${look.items.length} ITEMS</p>
+    <p class="label">${mode === "shared" ? "SHARED LOOK · " : mode === "saved" ? "SAVED LOOK · " : ""}${look.items.length} ITEMS</p>
     <p class="muted summary">${esc(look.summary)}</p>
     <ul class="items">${rows}</ul>
     <div class="total">
       <span>TOTAL</span>
       <span>${money(look.total, look.currency)}</span>
     </div>
-    ${
-      shared
-        ? `<a class="btn" href="#/shop">SHOP YOUR OWN LOOK</a>`
-        : `<button class="btn" id="share">SHARE THIS LOOK</button>`
-    }
+    <div class="actions">
+      ${mode !== "saved" ? `<button class="btn" data-action="save">SAVE LOOK</button>` : ""}
+      ${mode !== "shared" ? `<button class="btn" data-action="share">SHARE THIS LOOK</button>` : ""}
+      ${mode === "shared" ? `<a class="btn" href="#/shop">SHOP YOUR OWN LOOK</a>` : ""}
+      ${mode === "saved" ? `<button class="btn" data-action="remove">REMOVE</button>` : ""}
+    </div>
     <p class="hint">Prices come from retailer listings found online and may change.</p>
   `;
 }
@@ -368,22 +375,111 @@ async function start(file: File) {
   if (id !== run) return;
   busy = false;
   setPanel(panel);
-  if (look) bindShare(look);
+  if (look) bindActions(view, look, { photo: image });
 }
 
-function bindShare(look: Look) {
-  const button = view.querySelector<HTMLButtonElement>("#share");
-  if (!button || look.items.length === 0) {
-    button?.remove();
+/** Wires up the SAVE / SHARE / REMOVE buttons under a result. */
+function bindActions(container: HTMLElement, look: Look, opts: { photo?: string; savedId?: string }) {
+  const flash = (button: HTMLButtonElement, text: string, back: string) => {
+    button.textContent = text;
+    setTimeout(() => (button.textContent = back), 2000);
+  };
+
+  const share = container.querySelector<HTMLButtonElement>('[data-action="share"]');
+  share?.addEventListener("click", async () => {
+    if ((await shareLook(look)) === "copied") flash(share, "LINK COPIED", "SHARE THIS LOOK");
+  });
+
+  // Toggles: SAVE LOOK -> SAVED, and clicking SAVED takes it back out.
+  const save = container.querySelector<HTMLButtonElement>('[data-action="save"]');
+  let savedId: string | null = null;
+  save?.addEventListener("click", async () => {
+    if (savedId) {
+      removeSaved(savedId);
+      savedId = null;
+      save.textContent = "SAVE LOOK";
+    } else {
+      save.disabled = true;
+      savedId = await saveLook(look, opts.photo);
+      save.disabled = false;
+      if (savedId) save.textContent = "SAVED \u2713";
+      else flash(save, "COULDN'T SAVE", "SAVE LOOK");
+    }
+    updateSavedCount();
+  });
+
+  const remove = container.querySelector<HTMLButtonElement>('[data-action="remove"]');
+  remove?.addEventListener("click", () => {
+    if (opts.savedId) removeSaved(opts.savedId);
+    updateSavedCount();
+    location.hash = "#/saved";
+  });
+}
+
+const savedView = app.querySelector<HTMLElement>("#saved")!;
+const savedCount = app.querySelector<HTMLElement>("#saved-count")!;
+
+function updateSavedCount() {
+  const count = loadSaved().length;
+  savedCount.textContent = count ? ` (${count})` : "";
+}
+
+function showSavedList() {
+  const list = loadSaved();
+  if (list.length === 0) {
+    savedView.innerHTML = `
+      <div class="saved-list">
+        <p class="label">SAVED LOOKS</p>
+        <p class="muted">Looks you save appear here. They're kept in this browser only.</p>
+        <a class="btn" href="#/shop">UPLOAD A LOOK</a>
+      </div>
+    `;
     return;
   }
-  button.addEventListener("click", async () => {
-    const result = await shareLook(look);
-    if (result === "copied") {
-      button.textContent = "LINK COPIED";
-      setTimeout(() => (button.textContent = "SHARE THIS LOOK"), 2000);
-    }
-  });
+  const cards = list
+    .map(
+      (s) => `
+        <li>
+          <a class="card" href="#/saved/${encodeURIComponent(s.id)}">
+            ${s.thumb ? `<img src="${s.thumb}" alt="" loading="lazy" />` : `<div class="card-blank">NO PHOTO</div>`}
+            <p class="card-title">${esc(s.look.summary || "Saved look")}</p>
+            <p class="muted">${s.look.items.length} ITEMS · ${money(s.look.total, s.look.currency)}</p>
+            <p class="hint">${new Date(s.savedAt).toLocaleDateString()}</p>
+          </a>
+        </li>`,
+    )
+    .join("");
+  savedView.innerHTML = `
+    <div class="saved-list">
+      <p class="label">SAVED LOOKS · ${list.length}</p>
+      <p class="hint">Kept in this browser only. Prices may have changed since you saved.</p>
+      <ul class="cards">${cards}</ul>
+    </div>
+  `;
+}
+
+function showSavedDetail(id: string) {
+  const saved = getSaved(id);
+  if (!saved) {
+    savedView.innerHTML = `
+      <div class="saved-list">
+        <p class="label">LOOK NOT FOUND</p>
+        <p class="muted">It may have been removed, or saved in another browser.</p>
+        <a class="btn" href="#/saved">ALL SAVED LOOKS</a>
+      </div>
+    `;
+    return;
+  }
+  savedView.innerHTML = `
+    <section class="look">
+      ${saved.thumb ? `<figure class="photo"><img src="${saved.thumb}" alt="Saved look" /></figure>` : ""}
+      <div class="panel">
+        <a class="link back" href="#/saved">ALL SAVED LOOKS</a>
+        ${resultPanel(saved.look, "saved")}
+      </div>
+    </section>
+  `;
+  bindActions(savedView, saved.look, { savedId: id });
 }
 
 const sharedView = app.querySelector<HTMLElement>("#shared")!;
@@ -392,10 +488,12 @@ async function showShared(code: string) {
   sharedView.innerHTML = "";
   const look = await decodeLook(code);
   if (route !== "look") return;
-  sharedView.innerHTML =
-    look && look.items.length > 0
-      ? resultPanel(look, true)
-      : `
+  if (look && look.items.length > 0) {
+    sharedView.innerHTML = resultPanel(look, "shared");
+    bindActions(sharedView, look, {});
+    return;
+  }
+  sharedView.innerHTML = `
         <p class="label">LOOK NOT FOUND</p>
         <p class="muted">This link is broken or incomplete. Ask for the link again, or shop a look of your own.</p>
         <a class="btn" href="#/shop">UPLOAD A LOOK</a>
@@ -438,6 +536,11 @@ function render() {
   if (hash.startsWith("look/")) {
     route = "look";
     void showShared(hash.slice("look/".length));
+  } else if (hash === "saved" || hash.startsWith("saved/")) {
+    route = "saved";
+    const id = decodeURIComponent(hash.slice("saved/".length));
+    if (hash === "saved") showSavedList();
+    else showSavedDetail(id);
   } else {
     route = hash === "shop" || hash === "about" ? hash : "home";
   }
@@ -453,6 +556,13 @@ function render() {
 
 window.addEventListener("hashchange", render);
 
+// Keep the count and list in step when looks are saved in another tab.
+window.addEventListener("storage", () => {
+  updateSavedCount();
+  if (location.hash === "#/saved") showSavedList();
+});
+
 showUpload();
+updateSavedCount();
 render();
 void ensureAwake();
