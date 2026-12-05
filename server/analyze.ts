@@ -23,9 +23,9 @@ export interface Look {
 export type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 
 const MODEL = "claude-sonnet-5-5";
-const MAX_TURNS = 4;
+const MAX_TURNS = 8;
 // Web searches allowed per photo, across all turns. Each search costs about $0.01 plus input tokens.
-const MAX_SEARCHES = 8;
+const MAX_SEARCHES = 20;
 
 const SYSTEM = `You are a fashion stylist and personal shopper.
 You receive one outfit photo (inspiration image, street style, or a model wearing a look).
