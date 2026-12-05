@@ -79,6 +79,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     return true;
   }
 
+  // Until the analysis starts, problems are plain JSON errors with a status code.
+  // After that the response is a stream of JSON lines (NDJSON):
+  //   {"type":"progress",...}  repeated while it works
+  //   {"type":"result","look":{...}} or {"type":"error","error":"..."} at the end
+  let streaming = false;
+  const abort = new AbortController();
+
   try {
     const { image } = JSON.parse(await readBody(req)) as { image?: string };
     const match = typeof image === "string" ? DATA_URL.exec(image) : null;
@@ -93,24 +100,58 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       return true;
     }
     client ??= new Anthropic();
-    const look = await analyzeLook(client, match[2], match[1] as ImageMediaType);
-    send(res, 200, look);
+
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no", // ask proxies not to hold the stream back
+    });
+    streaming = true;
+    // Visitor closed the page: stop the analysis so it isn't billed to the end.
+    res.on("close", () => {
+      if (!res.writableEnded) abort.abort();
+    });
+    const line = (data: unknown) => {
+      if (!res.writableEnded) res.write(JSON.stringify(data) + "\n");
+    };
+
+    const look = await analyzeLook(
+      client,
+      match[2],
+      match[1] as ImageMediaType,
+      (progress) => line({ type: "progress", ...progress }),
+      abort.signal,
+    );
+    line({ type: "result", look });
+    res.end();
   } catch (err) {
-    if (err instanceof AnalyzeError) {
-      send(res, 422, { error: err.message });
-    } else if (err instanceof SyntaxError) {
-      send(res, 400, { error: "Invalid request body." });
-    } else if (err instanceof Anthropic.AuthenticationError) {
-      send(res, 500, { error: "Server is missing a valid ANTHROPIC_API_KEY." });
-    } else if (err instanceof Anthropic.RateLimitError) {
-      send(res, 429, { error: "Too many requests. Please wait a moment and try again." });
-    } else if (err instanceof Anthropic.APIError) {
-      console.error("Anthropic API error", err.status, err.message);
-      send(res, 502, { error: "The analysis service failed. Please try again." });
+    if (abort.signal.aborted) {
+      res.end();
+      return true;
+    }
+    const { status, error } = describeError(err);
+    if (streaming) {
+      res.end(JSON.stringify({ type: "error", error }) + "\n");
     } else {
-      console.error(err);
-      send(res, 500, { error: "Something went wrong." });
+      send(res, status, { error });
     }
   }
   return true;
+}
+
+function describeError(err: unknown): { status: number; error: string } {
+  if (err instanceof AnalyzeError) return { status: 422, error: err.message };
+  if (err instanceof SyntaxError) return { status: 400, error: "Invalid request body." };
+  if (err instanceof Anthropic.AuthenticationError) {
+    return { status: 500, error: "Server is missing a valid ANTHROPIC_API_KEY." };
+  }
+  if (err instanceof Anthropic.RateLimitError) {
+    return { status: 429, error: "Too many requests. Please wait a moment and try again." };
+  }
+  if (err instanceof Anthropic.APIError) {
+    console.error("Anthropic API error", err.status, err.message);
+    return { status: 502, error: "The analysis service failed. Please try again." };
+  }
+  console.error(err);
+  return { status: 500, error: "Something went wrong." };
 }

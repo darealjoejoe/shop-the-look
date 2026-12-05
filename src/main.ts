@@ -169,8 +169,73 @@ function loadingPanel(): string {
   return `
     <p class="label">ANALYZING LOOK</p>
     <div class="progress"><span></span></div>
-    <p class="muted">Identifying each piece and finding where to buy it. This can take a minute.</p>
+    <p class="status" id="status">Identifying each piece and finding where to buy it</p>
+    <p class="hint" id="count">This can take a minute.</p>
+    <ol class="log" id="log"></ol>
   `;
+}
+
+/** An error the server reported, with a message meant for the visitor. */
+class AnalysisFailed extends Error {}
+
+interface ProgressUpdate {
+  stage: "identifying" | "searching" | "finishing";
+  message: string;
+  searches: number;
+  maxSearches: number;
+}
+
+const LOG_LINES = 6;
+
+/** Moves the current step into the done list and shows the new one. */
+function showProgress(update: ProgressUpdate) {
+  const status = view.querySelector<HTMLElement>("#status");
+  const count = view.querySelector<HTMLElement>("#count");
+  const log = view.querySelector<HTMLOListElement>("#log");
+  if (!status || !count || !log) return;
+
+  if (status.dataset.started && status.textContent !== update.message) {
+    const done = document.createElement("li");
+    done.textContent = status.textContent;
+    log.prepend(done);
+    while (log.children.length > LOG_LINES) log.lastElementChild?.remove();
+  }
+  status.dataset.started = "1";
+  status.textContent = update.message;
+  if (update.searches > 0) {
+    count.textContent = `${update.searches} of up to ${update.maxSearches} searches`;
+  }
+}
+
+/**
+ * Reads the analysis response. The server streams progress lines (NDJSON) and ends with
+ * a result or an error; anything that fails before the analysis starts is plain JSON.
+ */
+async function readAnalysis(res: Response, isCurrent: () => boolean): Promise<Look> {
+  const type = res.headers.get("Content-Type") ?? "";
+  if (!type.includes("ndjson") || !res.body) {
+    const data = await res.json().catch(() => ({ error: "Unexpected response from server." }));
+    if (!res.ok || !data.items) throw new AnalysisFailed(data.error ?? "Request failed.");
+    return data as Look;
+  }
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const text of lines) {
+      if (!text.trim()) continue;
+      const msg = JSON.parse(text);
+      if (msg.type === "progress" && isCurrent()) showProgress(msg as ProgressUpdate);
+      else if (msg.type === "result") return msg.look as Look;
+      else if (msg.type === "error") throw new AnalysisFailed(msg.error ?? "Request failed.");
+    }
+  }
+  throw new AnalysisFailed("The connection closed before the look was ready. Please try again.");
 }
 
 function errorPanel(message: string): string {
@@ -290,15 +355,14 @@ async function start(file: File) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image }),
     });
-    const data = await res.json().catch(() => ({ error: "Unexpected response from server." }));
-    if (res.ok) {
-      look = data as Look;
-      panel = resultPanel(look);
-    } else {
-      panel = errorPanel(data.error ?? "Request failed.");
-    }
-  } catch {
-    panel = errorPanel("Network error. Check your connection and try again.");
+    look = await readAnalysis(res, () => id === run);
+    panel = resultPanel(look);
+  } catch (err) {
+    panel = errorPanel(
+      err instanceof AnalysisFailed
+        ? err.message
+        : "Network error. Check your connection and try again.",
+    );
   }
 
   if (id !== run) return;

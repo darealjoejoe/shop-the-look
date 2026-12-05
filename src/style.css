@@ -271,6 +271,30 @@ button {
   }
 }
 
+.status {
+  font-size: 12px;
+}
+
+.log {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.log li {
+  padding: 8px 0;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.log li::before {
+  content: "\2713";
+  margin-right: 8px;
+  color: var(--ink);
+}
+
 /* Items */
 .items {
   list-style: none;

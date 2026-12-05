@@ -78,11 +78,26 @@ const submitLookTool: Anthropic.Beta.BetaTool = {
 
 export class AnalyzeError extends Error {}
 
+export interface Progress {
+  stage: "identifying" | "searching" | "finishing";
+  message: string;
+  searches: number;
+  maxSearches: number;
+}
+
 export async function analyzeLook(
   client: Anthropic,
   imageBase64: string,
   mediaType: ImageMediaType,
+  onProgress: (progress: Progress) => void = () => {},
+  signal?: AbortSignal,
 ): Promise<Look> {
+  let searchesShown = 0;
+  const report = (stage: Progress["stage"], message: string) =>
+    onProgress({ stage, message, searches: searchesShown, maxSearches: MAX_SEARCHES });
+
+  report("identifying", "Identifying each piece in the photo");
+
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     {
       role: "user",
@@ -99,19 +114,42 @@ export async function analyzeLook(
     // max_uses applies per request, so pass only what is left of the photo's budget.
     // The API needs at least 1; once the budget is spent the model is told to stop searching.
     const searchesLeft = Math.max(1, MAX_SEARCHES - searchesUsed);
-    const response = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium" },
-      system: SYSTEM,
-      tools: [
-        { type: "web_search_20260209", name: "web_search", max_uses: searchesLeft },
-        submitLookTool,
-      ],
-      messages,
+    const stream = client.beta.messages.stream(
+      {
+        model: MODEL,
+        max_tokens: 16000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort: "medium" },
+        system: SYSTEM,
+        tools: [
+          { type: "web_search_20260209", name: "web_search", max_uses: searchesLeft },
+          submitLookTool,
+        ],
+        messages,
+      },
+      { signal },
+    );
+
+    // Report each search as it starts, and when the final list starts being written.
+    stream.on("contentBlock", (block) => {
+      if (block.type === "server_tool_use" && block.name === "web_search") {
+        searchesShown++;
+        const query = (block.input as { query?: unknown }).query;
+        report("searching", typeof query === "string" && query ? `Searching “${query}”` : "Searching retailers");
+      }
     });
+    stream.on("streamEvent", (event) => {
+      if (
+        event.type === "content_block_start" &&
+        event.content_block.type === "tool_use" &&
+        event.content_block.name === "submit_look"
+      ) {
+        report("finishing", "Putting your list together");
+      }
+    });
+
+    const response = await stream.finalMessage();
 
     searchesUsed += response.usage.server_tool_use?.web_search_requests ?? 0;
 
