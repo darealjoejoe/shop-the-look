@@ -11,6 +11,9 @@ export interface LookItem {
   currency: string;
   retailer: string;
   url: string;
+  /** Approximate center of the item in the photo, as % of width and height. */
+  x: number;
+  y: number;
 }
 
 export interface Look {
@@ -33,7 +36,8 @@ You receive one outfit photo (inspiration image, street style, or a model wearin
 1. Identify every visible clothing item and accessory, top to bottom: outerwear, tops, bottoms, dresses, shoes, bags, jewelry, belts, hats, eyewear, and so on. Skip items you cannot see.
 2. For each item, use web search to find a product someone can buy today. You have at most ${MAX_SEARCHES} searches in total, so plan for about one per item and look the next item up rather than retrying one item many times. Prefer the exact product when the brand is identifiable ("exact"); otherwise find the closest similar piece at a mainstream retailer ("similar").
 3. Take the price, retailer and product URL from the search results. Never invent a URL or a price: if you cannot confirm a price, pick another product you can confirm.
-4. Use one currency for every item (USD unless the image clearly points to another market) and set total to the sum of the item prices.
+4. For each item, give x and y: the approximate center of that item in the photo, as percentages of the image width and height (0,0 is the top-left corner, 100,100 the bottom-right). These place a tag on the photo, so point at the item itself.
+5. Use one currency for every item (USD unless the image clearly points to another market) and set total to the sum of the item prices.
 
 When done, call submit_look exactly once with the full list. Do not write the list as text.`;
 
@@ -56,7 +60,7 @@ const submitLookTool: Anthropic.Beta.BetaTool = {
           additionalProperties: false,
           required: [
             "category", "name", "description", "color", "brand",
-            "match", "price", "currency", "retailer", "url",
+            "match", "price", "currency", "retailer", "url", "x", "y",
           ],
           properties: {
             category: { type: "string", description: "e.g. Outerwear, Top, Bottom, Shoes, Bag, Jewelry." },
@@ -69,6 +73,8 @@ const submitLookTool: Anthropic.Beta.BetaTool = {
             currency: { type: "string" },
             retailer: { type: "string" },
             url: { type: "string", description: "Product page URL taken from search results." },
+            x: { type: "number", description: "Center of the item in the photo, % of image width (0-100)." },
+            y: { type: "number", description: "Center of the item in the photo, % of image height (0-100)." },
           },
         },
       },
@@ -184,8 +190,14 @@ export async function analyzeLook(
   throw new AnalyzeError("Could not finish analyzing this look. Please try again.");
 }
 
+function percent(value: number): number {
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value * 10) / 10)) : 50;
+}
+
 function normalize(look: Look): Look {
-  const items = look.items.filter((i) => Number.isFinite(i.price) && i.price >= 0);
+  const items = look.items
+    .filter((i) => Number.isFinite(i.price) && i.price >= 0)
+    .map((i) => ({ ...i, x: percent(i.x), y: percent(i.y) }));
   const total = Math.round(items.reduce((sum, i) => sum + i.price, 0) * 100) / 100;
   return { ...look, items, total };
 }
