@@ -153,13 +153,81 @@ function showUpload() {
   });
 }
 
+function photoFigure(imageUrl: string, alt: string): string {
+  if (!imageUrl) return "";
+  return `<figure class="photo"><div class="frame"><img src="${imageUrl}" alt="${alt}" /></div></figure>`;
+}
+
 function showLayout(imageUrl: string, panel: string) {
   view.innerHTML = `
     <section class="look">
-      ${imageUrl ? `<figure class="photo"><img src="${imageUrl}" alt="Uploaded look" /></figure>` : ""}
+      ${photoFigure(imageUrl, "Uploaded look")}
       <div class="panel">${panel}</div>
     </section>
   `;
+}
+
+const TAG_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 12V3h9l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5" fill="currentColor"/></svg>`;
+
+/**
+ * Adds Instagram-style tags to the photo in `container`, one per item with a position.
+ * Tapping the photo shows or hides them; tapping a tag jumps to that item in the list.
+ */
+function addPhotoTags(container: HTMLElement, look: Look) {
+  const frame = container.querySelector<HTMLElement>(".photo .frame");
+  if (!frame) return;
+  const img = frame.querySelector("img")!;
+
+  // Size the frame to the picture itself, so tag positions line up with the photo.
+  const fit = () => {
+    if (img.naturalWidth) frame.style.setProperty("--ratio", String(img.naturalWidth / img.naturalHeight));
+  };
+  if (img.complete) fit();
+  else img.addEventListener("load", fit, { once: true });
+
+  const placed = look.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.x !== undefined && item.y !== undefined);
+  if (placed.length === 0) return;
+
+  const tags = placed
+    .map(({ item, index }) => {
+      const x = item.x!;
+      const y = item.y!;
+      const side = x < 20 ? " at-left" : x > 80 ? " at-right" : "";
+      const flip = y > 85 ? " above" : "";
+      return `
+        <button class="ptag${side}${flip}" style="left:${x}%;top:${y}%" data-index="${index}"
+          aria-label="${esc(item.category)}: ${esc(item.name)}">${esc(item.category.toUpperCase())}</button>`;
+    })
+    .join("");
+
+  frame.classList.add("tagged");
+  frame.setAttribute("role", "button");
+  frame.setAttribute("tabindex", "0");
+  frame.setAttribute("aria-label", "Show or hide item tags");
+  frame.insertAdjacentHTML(
+    "beforeend",
+    `<div class="ptags">${tags}</div><span class="tag-hint">${TAG_ICON}</span>`,
+  );
+
+  const toggle = () => frame.classList.toggle("show-tags");
+  frame.addEventListener("click", (e) => {
+    const tag = (e.target as HTMLElement).closest<HTMLElement>(".ptag");
+    if (!tag) return toggle();
+    const row = container.querySelector<HTMLElement>(`.item[data-index="${tag.dataset.index}"]`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.classList.remove("flash");
+    void row.offsetWidth; // restart the highlight if it's tapped twice
+    row.classList.add("flash");
+  });
+  frame.addEventListener("keydown", (e) => {
+    if (e.target === frame && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      toggle();
+    }
+  });
 }
 
 function wakingPanel(): string {
@@ -265,11 +333,11 @@ function resultPanel(look: Look, mode: PanelMode = "live"): string {
     `;
   }
   const rows = look.items
-    .map((item) => {
+    .map((item, index) => {
       const url = safeUrl(item.url);
       const meta = [item.brand, item.color].filter(Boolean).map(esc).join(" · ");
       return `
-        <li class="item">
+        <li class="item" data-index="${index}">
           <div class="item-top">
             <span class="cat">${esc(item.category.toUpperCase())}</span>
             ${item.match === "exact" ? `<span class="tag exact">EXACT</span>` : `<span class="tag">SIMILAR</span>`}
@@ -434,7 +502,10 @@ async function analyze(image: string, id: number) {
   if (id !== run) return;
   busy = false;
   setPanel(panel);
-  if (look) bindActions(view, look, { photo: image });
+  if (look) {
+    addPhotoTags(view, look);
+    bindActions(view, look, { photo: image });
+  }
 }
 
 /** Wires up the SAVE / SHARE / REMOVE buttons under a result. */
@@ -531,13 +602,14 @@ function showSavedDetail(id: string) {
   }
   savedView.innerHTML = `
     <section class="look">
-      ${saved.thumb ? `<figure class="photo"><img src="${saved.thumb}" alt="Saved look" /></figure>` : ""}
+      ${photoFigure(saved.thumb, "Saved look")}
       <div class="panel">
         <a class="link back" href="#/saved">ALL SAVED LOOKS</a>
         ${resultPanel(saved.look, "saved")}
       </div>
     </section>
   `;
+  addPhotoTags(savedView, saved.look);
   bindActions(savedView, saved.look, { savedId: id });
 }
 

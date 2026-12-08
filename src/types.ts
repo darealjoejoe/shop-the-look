@@ -9,6 +9,9 @@ export interface LookItem {
   currency: string;
   retailer: string;
   url: string;
+  /** Where the item is in the photo, as % of width and height. Missing on older looks. */
+  x?: number;
+  y?: number;
 }
 
 export interface Look {

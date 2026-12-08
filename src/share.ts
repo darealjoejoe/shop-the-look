@@ -31,7 +31,8 @@ export async function encodeLook(look: Look): Promise<string> {
   const slim = {
     summary: look.summary,
     currency: look.currency,
-    items: look.items.map(({ description: _unused, ...item }) => item),
+    // Photo positions are dropped too: shared looks don't include the photo.
+    items: look.items.map(({ description: _d, x: _x, y: _y, ...item }) => item),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(slim));
   if (typeof CompressionStream === "undefined") return PLAIN + toBase64Url(bytes);
@@ -56,6 +57,11 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.slice(0, MAX_TEXT) : "";
 }
 
+function position(x: unknown, y: unknown): { x?: number; y?: number } {
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100;
+  return ok(x) && ok(y) ? { x, y } : {};
+}
+
 export function cleanLook(data: unknown): Look | null {
   if (!data || typeof data !== "object") return null;
   const raw = data as Record<string, unknown>;
@@ -75,6 +81,7 @@ export function cleanLook(data: unknown): Look | null {
       currency: text(i.currency) || currency,
       retailer: text(i.retailer),
       url: text(i.url),
+      ...position(i.x, i.y),
     }))
     .filter((i) => i.name);
   const total = Math.round(items.reduce((sum, i) => sum + i.price, 0) * 100) / 100;
