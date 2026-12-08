@@ -87,7 +87,7 @@ app.innerHTML = `
 
     <section class="page" data-page="saved" id="saved" hidden></section>
   </main>
-  <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+  <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" hidden />
 `;
 
 const view = app.querySelector<HTMLElement>("#view")!;
@@ -100,6 +100,7 @@ let route: Route = "home";
 let busy = false;
 let hasLook = false; // a look is loading or shown in the shop view
 let run = 0; // bumps on every new look, so stale responses are ignored
+let lastImage = ""; // the photo being analyzed, kept so TRY AGAIN can reuse it
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -242,11 +243,15 @@ async function readAnalysis(res: Response, isCurrent: () => boolean): Promise<Lo
   throw new AnalysisFailed("The connection closed before the look was ready. Please try again.");
 }
 
-function errorPanel(message: string): string {
+/** `canRetry` offers TRY AGAIN with the same photo, for failures after it was read. */
+function errorPanel(message: string, canRetry = false): string {
   return `
     <p class="label">SOMETHING WENT WRONG</p>
     <p class="muted">${esc(message)}</p>
-    <button class="btn" id="retry">TRY ANOTHER PHOTO</button>
+    <div class="actions">
+      ${canRetry ? `<button class="btn" data-action="retry-same">TRY AGAIN</button>` : ""}
+      <button class="btn" data-action="retry-new">TRY ANOTHER PHOTO</button>
+    </div>
   `;
 }
 
@@ -302,23 +307,63 @@ function resultPanel(look: Look, mode: PanelMode = "live"): string {
   `;
 }
 
+/** iPhone photos. Some systems leave the type empty, so the file name is checked too. */
+function isHeic(file: File): boolean {
+  return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
+}
+
+interface Decoded {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  close: () => void;
+}
+
+async function decodeImage(file: File): Promise<Decoded> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
+  } catch {
+    // Safari can open HEIC in an <img> even where createImageBitmap can't.
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw err;
+    }
+    return {
+      source: img,
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      close: () => URL.revokeObjectURL(url),
+    };
+  }
+}
+
+/** Converts any readable image (HEIC included) to a downscaled JPEG data URL. */
 async function toDataUrl(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.85);
+  const image = await decodeImage(file);
+  try {
+    const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image.source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } finally {
+    image.close();
+  }
 }
 
 async function start(file: File) {
   if (busy) return;
-  if (!file.type.startsWith("image/")) {
+  if (!file.type.startsWith("image/") && !isHeic(file)) {
     alert("Please choose an image file.");
     return;
   }
@@ -333,12 +378,25 @@ async function start(file: File) {
   } catch {
     if (id !== run) return;
     busy = false;
-    showLayout("", errorPanel("This image couldn't be read."));
+    showLayout(
+      "",
+      errorPanel(
+        isHeic(file)
+          ? "This browser can't open HEIC photos. Try Safari, or save the photo as a JPEG and upload that."
+          : "This image couldn't be read.",
+      ),
+    );
     bindRetry();
     return;
   }
 
   if (id !== run) return;
+  await analyze(image, id);
+}
+
+/** Sends a prepared photo for analysis and shows the result. Also used by TRY AGAIN. */
+async function analyze(image: string, id: number) {
+  lastImage = image;
 
   if (!serverUp) {
     showLayout(image, wakingPanel());
@@ -346,7 +404,7 @@ async function start(file: File) {
     if (id !== run) return;
     if (!up) {
       busy = false;
-      setPanel(errorPanel("The server didn't respond. Please try again in a minute."));
+      setPanel(errorPanel("The server didn't respond. Please try again in a minute.", true));
       return;
     }
     setPanel(loadingPanel());
@@ -369,6 +427,7 @@ async function start(file: File) {
       err instanceof AnalysisFailed
         ? err.message
         : "Network error. Check your connection and try again.",
+      true,
     );
   }
 
@@ -507,9 +566,16 @@ function setPanel(html: string) {
 }
 
 function bindRetry() {
-  view.querySelector("#retry")?.addEventListener("click", () => {
+  view.querySelector('[data-action="retry-new"]')?.addEventListener("click", () => {
     showUpload();
     fileInput.click();
+  });
+  view.querySelector('[data-action="retry-same"]')?.addEventListener("click", () => {
+    if (busy || !lastImage) return;
+    busy = true;
+    hasLook = true;
+    updateReset();
+    void analyze(lastImage, ++run);
   });
 }
 
