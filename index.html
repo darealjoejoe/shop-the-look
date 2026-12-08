@@ -5,9 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shop the Look</title>
     <meta name="description" content="Upload an outfit photo to see each piece, its price and where to buy it." />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Apply a saved light/dark choice before the page paints, so it doesn't flash. -->
+    <script>
+      try {
+        var theme = JSON.parse(localStorage.getItem("shop-the-look:settings:v1") || "{}").theme;
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
 
     <!-- Link previews (iMessage, Instagram, WhatsApp, Slack, X) -->
     <meta property="og:type" content="website" />

@@ -9,12 +9,38 @@
   --muted: #6b6b6b;
   --line: #e5e5e5;
   --bg: #fff;
+  --soft: #f5f5f5;
+  --flash: #f0f0f0;
+  color-scheme: light;
   font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Dark mode: chosen in settings, or following the device when set to auto */
+:root[data-theme="dark"] {
+  --ink: #f2f2f2;
+  --muted: #9a9a9a;
+  --line: #2e2e2e;
+  --bg: #0f0f0f;
+  --soft: #1b1b1b;
+  --flash: #262626;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #f2f2f2;
+    --muted: #9a9a9a;
+    --line: #2e2e2e;
+    --bg: #0f0f0f;
+    --soft: #1b1b1b;
+    --flash: #262626;
+    color-scheme: dark;
+  }
 }
 
 body {
@@ -111,6 +137,10 @@ button {
   gap: 24px;
 }
 
+.nav > * {
+  white-space: nowrap;
+}
+
 .nav-link {
   font-size: 11px;
   letter-spacing: 0.1em;
@@ -124,6 +154,86 @@ button {
 .nav-link.active {
   color: var(--ink);
   border-bottom-color: var(--ink);
+}
+
+/* Settings icon in the header */
+.nav-icon {
+  display: grid;
+  place-items: center;
+  height: 18px;
+}
+
+.nav-icon svg {
+  display: block;
+}
+
+/* Settings page */
+.settings {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 40px 20px 80px;
+}
+
+.setting {
+  margin: 0;
+  padding: 24px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.setting legend,
+.setting .setting-name {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+.setting .hint {
+  clear: both;
+  margin: 0 0 14px;
+}
+
+.choices {
+  clear: both;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.choice span {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 16px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.choice span:hover {
+  color: var(--ink);
+}
+
+.choice input:checked + span {
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.choice input:focus-visible + span {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
 }
 
 /* Home */
@@ -217,7 +327,7 @@ button {
   width: 100%;
   aspect-ratio: 3 / 4;
   object-fit: cover;
-  background: #f5f5f5;
+  background: var(--soft);
   margin-bottom: 8px;
 }
 
@@ -324,7 +434,7 @@ button {
   height: auto;
   max-height: var(--photo-max-h);
   object-fit: contain;
-  background: #f5f5f5;
+  background: var(--soft);
 }
 
 .frame.tagged {
@@ -333,7 +443,7 @@ button {
 }
 
 .frame.tagged:focus-visible {
-  outline: 1px solid #111;
+  outline: 1px solid var(--ink);
   outline-offset: 2px;
 }
 
@@ -423,7 +533,7 @@ button {
 @keyframes flash {
   0%,
   40% {
-    background: #f0f0f0;
+    background: var(--flash);
   }
   100% {
     background: transparent;
@@ -554,19 +664,40 @@ button {
   border-bottom: 1px solid var(--ink);
 }
 
-@media (max-width: 480px) {
+/* Phones: logo on its own row, menu in one line below it (scrolls sideways if needed) */
+@media (max-width: 680px) {
+  .bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 14px 20px 10px;
+    row-gap: 10px;
+  }
+
   .logo {
-    font-size: 12px;
-    letter-spacing: 0.14em;
+    width: 100%;
   }
 
   .nav {
-    gap: 14px;
+    width: 100%;
+    gap: 18px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .nav-link,
-  .bar .link {
-    font-size: 10px;
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav > * {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  /* Settings icon goes up to the logo row, so it's never scrolled out of view */
+  .nav .nav-icon {
+    position: absolute;
+    top: 14px;
+    right: 20px;
   }
 }
 
