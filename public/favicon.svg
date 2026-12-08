@@ -1,8 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" fill="#fff"/>
-  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="700" font-size="17" letter-spacing="0.5" fill="#111" text-anchor="middle">
-    <text x="32" y="21">SHOP</text>
-    <text x="32" y="38">THE</text>
-    <text x="32" y="55">LOOK</text>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#fff"/>
+<path d="M26.5 14a5.5 5.5 0 1 1 5.5 5.5V24" fill="none" stroke="#111" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M32 22.5 46 33.5V56H18V33.5z" fill="#111" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="32" cy="32.5" r="3.2" fill="#fff"/></svg>
