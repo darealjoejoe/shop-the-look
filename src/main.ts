@@ -1,6 +1,7 @@
 import "./style.css";
 
 import { getSaved, loadSaved, removeSaved, saveLook } from "./saved.ts";
+import { CURRENCIES, type Currency } from "./currencies.ts";
 import { applySettings, getSettings, updateSettings, watchSettings } from "./settings.ts";
 import type { Settings, Theme } from "./settings.ts";
 import { decodeLook, shareLook } from "./share.ts";
@@ -495,7 +496,7 @@ async function analyze(image: string, id: number) {
     const res = await fetch(`${API}/api/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image }),
+      body: JSON.stringify({ image, currency: getSettings().currency }),
     });
     look = await readAnalysis(res, () => id === run);
     panel = resultPanel(look);
@@ -652,11 +653,18 @@ function showSettings() {
       ["dark", "DARK"],
       ["auto", "AUTO"],
     ])}
+    ${choiceGroup(
+      "currency",
+      "CURRENCY",
+      "New looks are priced in this currency, from retailers that sell there. Saved and shared looks keep theirs.",
+      Object.entries(CURRENCIES).map(([code, { symbol }]) => [code, `${code} ${symbol}`]),
+    )}
     <p class="hint">Settings are kept in this browser.</p>
   `;
   settingsView.querySelectorAll<HTMLInputElement>("input[type=radio]").forEach((input) => {
     input.addEventListener("change", () => {
       if (input.name === "theme") updateSettings({ theme: input.value as Theme });
+      if (input.name === "currency") updateSettings({ currency: input.value as Currency });
     });
   });
 }

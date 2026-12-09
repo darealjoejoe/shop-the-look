@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import Anthropic from "@anthropic-ai/sdk";
 import { analyzeLook, AnalyzeError, type ImageMediaType } from "./analyze.ts";
 import { clientIp, takeAnalysis } from "./rateLimit.ts";
+import { DEFAULT_CURRENCY, isCurrency } from "../src/currencies.ts";
 
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const DATA_URL = /^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$/;
@@ -87,7 +88,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
   const abort = new AbortController();
 
   try {
-    const { image } = JSON.parse(await readBody(req)) as { image?: string };
+    const { image, currency } = JSON.parse(await readBody(req)) as { image?: string; currency?: unknown };
     const match = typeof image === "string" ? DATA_URL.exec(image) : null;
     if (!match) {
       send(res, 400, { error: "Upload a JPEG, PNG, GIF or WebP image." });
@@ -115,13 +116,11 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       if (!res.writableEnded) res.write(JSON.stringify(data) + "\n");
     };
 
-    const look = await analyzeLook(
-      client,
-      match[2],
-      match[1] as ImageMediaType,
-      (progress) => line({ type: "progress", ...progress }),
-      abort.signal,
-    );
+    const look = await analyzeLook(client, match[2], match[1] as ImageMediaType, {
+      currency: isCurrency(currency) ? currency : DEFAULT_CURRENCY,
+      onProgress: (progress) => line({ type: "progress", ...progress }),
+      signal: abort.signal,
+    });
     line({ type: "result", look });
     res.end();
   } catch (err) {

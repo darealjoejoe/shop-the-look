@@ -1,14 +1,18 @@
 // Visitor preferences, kept in this browser. index.html reads the theme too (before the
 // page paints, so dark mode doesn't flash white), so keep KEY in sync with it.
 
+import { DEFAULT_CURRENCY, isCurrency, type Currency } from "./currencies.ts";
+
 export type Theme = "auto" | "light" | "dark";
 
 export interface Settings {
   theme: Theme;
+  /** Currency new looks are priced in. Saved and shared looks keep their own. */
+  currency: Currency;
 }
 
 const KEY = "shop-the-look:settings:v1";
-const DEFAULTS: Settings = { theme: "auto" };
+const DEFAULTS: Settings = { theme: "auto", currency: DEFAULT_CURRENCY };
 const THEMES: Theme[] = ["auto", "light", "dark"];
 
 export function getSettings(): Settings {
@@ -16,6 +20,7 @@ export function getSettings(): Settings {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Record<keyof Settings, unknown>>;
     return {
       theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : DEFAULTS.theme,
+      currency: isCurrency(raw.currency) ? raw.currency : DEFAULTS.currency,
     };
   } catch {
     return { ...DEFAULTS };
