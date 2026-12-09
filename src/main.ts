@@ -1,6 +1,8 @@
 import "./style.css";
 
 import { getSaved, loadSaved, removeSaved, saveLook } from "./saved.ts";
+import { applySettings, getSettings, updateSettings, watchSettings } from "./settings.ts";
+import type { Settings, Theme } from "./settings.ts";
 import { decodeLook, shareLook } from "./share.ts";
 import type { Look } from "./types.ts";
 
@@ -55,6 +57,11 @@ app.innerHTML = `
       <a class="nav-link" href="#/shop" data-route="shop">SHOP</a>
       <a class="nav-link" href="#/saved" data-route="saved">SAVED<span id="saved-count"></span></a>
       <a class="nav-link" href="#/about" data-route="about">ABOUT</a>
+      <a class="nav-link nav-icon" href="#/settings" data-route="settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>
+        </svg>
+      </a>
     </nav>
   </header>
   <main>
@@ -86,6 +93,8 @@ app.innerHTML = `
     <section class="page shared" data-page="look" id="shared" hidden></section>
 
     <section class="page" data-page="saved" id="saved" hidden></section>
+
+    <section class="page settings" data-page="settings" id="settings" hidden></section>
   </main>
   <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" hidden />
 `;
@@ -94,7 +103,7 @@ const view = app.querySelector<HTMLElement>("#view")!;
 const fileInput = app.querySelector<HTMLInputElement>("#file")!;
 const resetBtn = app.querySelector<HTMLButtonElement>("#reset")!;
 
-type Route = "home" | "shop" | "about" | "look" | "saved";
+type Route = "home" | "shop" | "about" | "look" | "saved" | "settings";
 let route: Route = "home";
 
 let busy = false;
@@ -613,6 +622,45 @@ function showSavedDetail(id: string) {
   bindActions(savedView, saved.look, { savedId: id });
 }
 
+const settingsView = app.querySelector<HTMLElement>("#settings")!;
+
+/** One setting as a row of options. Changes save and apply right away. */
+function choiceGroup(name: keyof Settings, title: string, hint: string, options: [string, string][]): string {
+  const current = String(getSettings()[name]);
+  const choices = options
+    .map(
+      ([value, label]) => `
+        <label class="choice">
+          <input type="radio" name="${name}" value="${esc(value)}" ${value === current ? "checked" : ""} />
+          <span>${esc(label)}</span>
+        </label>`,
+    )
+    .join("");
+  return `
+    <fieldset class="setting">
+      <legend>${esc(title)}</legend>
+      <p class="hint">${esc(hint)}</p>
+      <div class="choices">${choices}</div>
+    </fieldset>`;
+}
+
+function showSettings() {
+  settingsView.innerHTML = `
+    <p class="label">SETTINGS</p>
+    ${choiceGroup("theme", "APPEARANCE", "Auto matches your device's light or dark mode.", [
+      ["light", "LIGHT"],
+      ["dark", "DARK"],
+      ["auto", "AUTO"],
+    ])}
+    <p class="hint">Settings are kept in this browser.</p>
+  `;
+  settingsView.querySelectorAll<HTMLInputElement>("input[type=radio]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.name === "theme") updateSettings({ theme: input.value as Theme });
+    });
+  });
+}
+
 const sharedView = app.querySelector<HTMLElement>("#shared")!;
 
 async function showShared(code: string) {
@@ -680,7 +728,8 @@ function render() {
     if (hash === "saved") showSavedList();
     else showSavedDetail(id);
   } else {
-    route = hash === "shop" || hash === "about" ? hash : "home";
+    route = hash === "shop" || hash === "about" || hash === "settings" ? hash : "home";
+    if (route === "settings") showSettings();
   }
   app.querySelectorAll<HTMLElement>("[data-page]").forEach((el) => {
     el.hidden = el.dataset.page !== route;
@@ -700,6 +749,12 @@ window.addEventListener("storage", () => {
   if (location.hash === "#/saved") showSavedList();
 });
 
+// Keep the settings page in step when settings change in another tab.
+watchSettings(() => {
+  if (route === "settings") showSettings();
+});
+
+applySettings();
 showUpload();
 updateSavedCount();
 render();
