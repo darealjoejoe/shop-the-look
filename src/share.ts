@@ -62,28 +62,35 @@ function position(x: unknown, y: unknown): { x?: number; y?: number } {
   return ok(x) && ok(y) ? { x, y } : {};
 }
 
+/** Rebuilds one item from untrusted data, or null when it has no name. */
+export function cleanItem(data: unknown, currency: string): LookItem | null {
+  if (!data || typeof data !== "object") return null;
+  const i = data as Record<string, unknown>;
+  const item: LookItem = {
+    category: text(i.category),
+    name: text(i.name),
+    description: "",
+    color: text(i.color),
+    brand: text(i.brand),
+    match: i.match === "exact" ? "exact" : "similar",
+    price: typeof i.price === "number" && Number.isFinite(i.price) && i.price >= 0 ? i.price : 0,
+    currency: text(i.currency) || currency,
+    retailer: text(i.retailer),
+    url: text(i.url),
+    ...position(i.x, i.y),
+  };
+  return item.name ? item : null;
+}
+
 export function cleanLook(data: unknown): Look | null {
   if (!data || typeof data !== "object") return null;
   const raw = data as Record<string, unknown>;
   if (!Array.isArray(raw.items)) return null;
   const currency = text(raw.currency) || "USD";
-  const items: LookItem[] = raw.items
+  const items = raw.items
     .slice(0, MAX_ITEMS)
-    .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
-    .map((i): LookItem => ({
-      category: text(i.category),
-      name: text(i.name),
-      description: "",
-      color: text(i.color),
-      brand: text(i.brand),
-      match: i.match === "exact" ? "exact" : "similar",
-      price: typeof i.price === "number" && Number.isFinite(i.price) && i.price >= 0 ? i.price : 0,
-      currency: text(i.currency) || currency,
-      retailer: text(i.retailer),
-      url: text(i.url),
-      ...position(i.x, i.y),
-    }))
-    .filter((i) => i.name);
+    .map((i) => cleanItem(i, currency))
+    .filter((i): i is LookItem => i !== null);
   const total = Math.round(items.reduce((sum, i) => sum + i.price, 0) * 100) / 100;
   return { summary: text(raw.summary), currency, total, items };
 }
