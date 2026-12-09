@@ -1,5 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 
+import { CURRENCIES, DEFAULT_CURRENCY, type Currency } from "../src/currencies.ts";
+
 export interface LookItem {
   category: string;
   name: string;
@@ -37,7 +39,7 @@ You receive one outfit photo (inspiration image, street style, or a model wearin
 2. For each item, use web search to find a product someone can buy today. You have at most ${MAX_SEARCHES} searches in total, so plan for about one per item and look the next item up rather than retrying one item many times. Prefer the exact product when the brand is identifiable ("exact"); otherwise find the closest similar piece at a mainstream retailer ("similar").
 3. Take the price, retailer and product URL from the search results. Never invent a URL or a price: if you cannot confirm a price, pick another product you can confirm.
 4. For each item, give x and y: the approximate center of that item in the photo, as percentages of the image width and height (0,0 is the top-left corner, 100,100 the bottom-right). These place a tag on the photo, so point at the item itself.
-5. Use one currency for every item (USD unless the image clearly points to another market) and set total to the sum of the item prices.
+5. Use the currency named in the request for every item, and prefer retailers that sell in that market. If a product is only listed in another currency, convert its price to the requested currency at a current exchange rate. Set total to the sum of the item prices.
 
 When done, call submit_look exactly once with the full list. Do not write the list as text.`;
 
@@ -91,13 +93,20 @@ export interface Progress {
   maxSearches: number;
 }
 
+export interface AnalyzeOptions {
+  /** Currency to price items in; also decides which market to search. */
+  currency?: Currency;
+  onProgress?: (progress: Progress) => void;
+  signal?: AbortSignal;
+}
+
 export async function analyzeLook(
   client: Anthropic,
   imageBase64: string,
   mediaType: ImageMediaType,
-  onProgress: (progress: Progress) => void = () => {},
-  signal?: AbortSignal,
+  { currency = DEFAULT_CURRENCY, onProgress = () => {}, signal }: AnalyzeOptions = {},
 ): Promise<Look> {
+  const { market, country } = CURRENCIES[currency];
   let searchesShown = 0;
   const report = (stage: Progress["stage"], message: string) =>
     onProgress({ stage, message, searches: searchesShown, maxSearches: MAX_SEARCHES });
@@ -109,7 +118,10 @@ export async function analyzeLook(
       role: "user",
       content: [
         { type: "image", source: { type: "base64", media_type: mediaType, data: imageBase64 } },
-        { type: "text", text: "Shop this look: list every item with a price." },
+        {
+          type: "text",
+          text: `Shop this look: list every item with a price in ${currency}. I'm shopping from ${market}.`,
+        },
       ],
     },
   ];
@@ -129,7 +141,12 @@ export async function analyzeLook(
         output_config: { effort: "medium" },
         system: SYSTEM,
         tools: [
-          { type: "web_search_20260209", name: "web_search", max_uses: searchesLeft },
+          {
+            type: "web_search_20260209",
+            name: "web_search",
+            max_uses: searchesLeft,
+            ...(country ? { user_location: { type: "approximate" as const, country } } : {}),
+          },
           submitLookTool,
         ],
         messages,
@@ -170,7 +187,7 @@ export async function analyzeLook(
       if (response.stop_reason === "max_tokens") {
         throw new AnalyzeError("The result was cut off. Please try again.");
       }
-      return normalize(submit.input as Look);
+      return normalize(submit.input as Look, currency);
     }
 
     if (response.stop_reason === "pause_turn") {
@@ -194,10 +211,10 @@ function percent(value: number): number {
   return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value * 10) / 10)) : 50;
 }
 
-function normalize(look: Look): Look {
+function normalize(look: Look, currency: Currency): Look {
   const items = look.items
     .filter((i) => Number.isFinite(i.price) && i.price >= 0)
     .map((i) => ({ ...i, x: percent(i.x), y: percent(i.y) }));
   const total = Math.round(items.reduce((sum, i) => sum + i.price, 0) * 100) / 100;
-  return { ...look, items, total };
+  return { ...look, currency: look.currency || currency, items, total };
 }
