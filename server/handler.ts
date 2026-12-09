@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { analyzeLook, AnalyzeError, type ImageMediaType } from "./analyze.ts";
 import { clientIp, takeAnalysis } from "./rateLimit.ts";
 import { DEFAULT_CURRENCY, isCurrency } from "../src/currencies.ts";
+import { DEFAULT_LANGUAGE, isLanguage } from "../src/languages.ts";
 
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const DATA_URL = /^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$/;
@@ -27,7 +28,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new AnalyzeError("Image is too large.");
+    if (size > MAX_BODY_BYTES) throw new AnalyzeError("Image is too large.", "bad_image");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -88,16 +89,20 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
   const abort = new AbortController();
 
   try {
-    const { image, currency } = JSON.parse(await readBody(req)) as { image?: string; currency?: unknown };
+    const { image, currency, language } = JSON.parse(await readBody(req)) as {
+      image?: string;
+      currency?: unknown;
+      language?: unknown;
+    };
     const match = typeof image === "string" ? DATA_URL.exec(image) : null;
     if (!match) {
-      send(res, 400, { error: "Upload a JPEG, PNG, GIF or WebP image." });
+      send(res, 400, { error: "Upload a JPEG, PNG, GIF or WebP image.", code: "bad_image" });
       return true;
     }
     const limit = takeAnalysis(clientIp(req));
     if (!limit.ok) {
       res.setHeader("Retry-After", String(limit.retryAfterSeconds));
-      send(res, 429, { error: limit.error });
+      send(res, 429, { error: limit.error, code: limit.code, limit: limit.limit });
       return true;
     }
     client ??= new Anthropic();
@@ -118,6 +123,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
 
     const look = await analyzeLook(client, match[2], match[1] as ImageMediaType, {
       currency: isCurrency(currency) ? currency : DEFAULT_CURRENCY,
+      language: isLanguage(language) ? language : DEFAULT_LANGUAGE,
       onProgress: (progress) => line({ type: "progress", ...progress }),
       signal: abort.signal,
     });
@@ -128,29 +134,30 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       res.end();
       return true;
     }
-    const { status, error } = describeError(err);
+    const { status, error, code } = describeError(err);
     if (streaming) {
-      res.end(JSON.stringify({ type: "error", error }) + "\n");
+      res.end(JSON.stringify({ type: "error", error, code }) + "\n");
     } else {
-      send(res, status, { error });
+      send(res, status, { error, code });
     }
   }
   return true;
 }
 
-function describeError(err: unknown): { status: number; error: string } {
-  if (err instanceof AnalyzeError) return { status: 422, error: err.message };
-  if (err instanceof SyntaxError) return { status: 400, error: "Invalid request body." };
+/** `code` lets the app show the message in the visitor's language. */
+function describeError(err: unknown): { status: number; error: string; code: string } {
+  if (err instanceof AnalyzeError) return { status: 422, error: err.message, code: err.code };
+  if (err instanceof SyntaxError) return { status: 400, error: "Invalid request body.", code: "bad_request" };
   if (err instanceof Anthropic.AuthenticationError) {
-    return { status: 500, error: "Server is missing a valid ANTHROPIC_API_KEY." };
+    return { status: 500, error: "Server is missing a valid ANTHROPIC_API_KEY.", code: "config" };
   }
   if (err instanceof Anthropic.RateLimitError) {
-    return { status: 429, error: "Too many requests. Please wait a moment and try again." };
+    return { status: 429, error: "Too many requests. Please wait a moment and try again.", code: "busy" };
   }
   if (err instanceof Anthropic.APIError) {
     console.error("Anthropic API error", err.status, err.message);
-    return { status: 502, error: "The analysis service failed. Please try again." };
+    return { status: 502, error: "The analysis service failed. Please try again.", code: "service" };
   }
   console.error(err);
-  return { status: 500, error: "Something went wrong." };
+  return { status: 500, error: "Something went wrong.", code: "unknown" };
 }

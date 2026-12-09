@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 
 import { CURRENCIES, DEFAULT_CURRENCY, type Currency } from "../src/currencies.ts";
+import { DEFAULT_LANGUAGE, LANGUAGES, type Language } from "../src/languages.ts";
 
 export interface LookItem {
   category: string;
@@ -84,11 +85,21 @@ const submitLookTool: Anthropic.Beta.BetaTool = {
   },
 };
 
-export class AnalyzeError extends Error {}
+/** A failure to show the visitor. `code` lets the app show it in the visitor's language. */
+export class AnalyzeError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export interface Progress {
   stage: "identifying" | "searching" | "finishing";
   message: string;
+  /** The search text, while searching. */
+  query?: string;
   searches: number;
   maxSearches: number;
 }
@@ -96,6 +107,8 @@ export interface Progress {
 export interface AnalyzeOptions {
   /** Currency to price items in; also decides which market to search. */
   currency?: Currency;
+  /** Language for the summary, categories, descriptions and colors. */
+  language?: Language;
   onProgress?: (progress: Progress) => void;
   signal?: AbortSignal;
 }
@@ -104,12 +117,12 @@ export async function analyzeLook(
   client: Anthropic,
   imageBase64: string,
   mediaType: ImageMediaType,
-  { currency = DEFAULT_CURRENCY, onProgress = () => {}, signal }: AnalyzeOptions = {},
+  { currency = DEFAULT_CURRENCY, language = DEFAULT_LANGUAGE, onProgress = () => {}, signal }: AnalyzeOptions = {},
 ): Promise<Look> {
   const { market, country } = CURRENCIES[currency];
   let searchesShown = 0;
-  const report = (stage: Progress["stage"], message: string) =>
-    onProgress({ stage, message, searches: searchesShown, maxSearches: MAX_SEARCHES });
+  const report = (stage: Progress["stage"], message: string, query?: string) =>
+    onProgress({ stage, message, query, searches: searchesShown, maxSearches: MAX_SEARCHES });
 
   report("identifying", "Identifying each piece in the photo");
 
@@ -120,7 +133,11 @@ export async function analyzeLook(
         { type: "image", source: { type: "base64", media_type: mediaType, data: imageBase64 } },
         {
           type: "text",
-          text: `Shop this look: list every item with a price in ${currency}. I'm shopping from ${market}.`,
+          text:
+            `Shop this look: list every item with a price in ${currency}. I'm shopping from ${market}.` +
+            (language === "en"
+              ? ""
+              : ` Write the summary, categories, descriptions and colors in ${LANGUAGES[language].english}; keep product names, brands and retailers as listed.`),
         },
       ],
     },
@@ -159,7 +176,8 @@ export async function analyzeLook(
       if (block.type === "server_tool_use" && block.name === "web_search") {
         searchesShown++;
         const query = (block.input as { query?: unknown }).query;
-        report("searching", typeof query === "string" && query ? `Searching “${query}”` : "Searching retailers");
+        if (typeof query === "string" && query) report("searching", `Searching “${query}”`, query);
+        else report("searching", "Searching retailers");
       }
     });
     stream.on("streamEvent", (event) => {
@@ -177,7 +195,7 @@ export async function analyzeLook(
     searchesUsed += response.usage.server_tool_use?.web_search_requests ?? 0;
 
     if (response.stop_reason === "refusal") {
-      throw new AnalyzeError("This image could not be analyzed. Try a different photo.");
+      throw new AnalyzeError("This image could not be analyzed. Try a different photo.", "refused");
     }
 
     const submit = response.content.find(
@@ -185,7 +203,7 @@ export async function analyzeLook(
     );
     if (submit) {
       if (response.stop_reason === "max_tokens") {
-        throw new AnalyzeError("The result was cut off. Please try again.");
+        throw new AnalyzeError("The result was cut off. Please try again.", "cut_off");
       }
       return normalize(submit.input as Look, currency);
     }
@@ -204,7 +222,7 @@ export async function analyzeLook(
     });
   }
 
-  throw new AnalyzeError("Could not finish analyzing this look. Please try again.");
+  throw new AnalyzeError("Could not finish analyzing this look. Please try again.", "unfinished");
 }
 
 function percent(value: number): number {

@@ -11,7 +11,9 @@ const hits = new Map<string, number[]>();
 let day = "";
 let dayCount = 0;
 
-export type LimitResult = { ok: true } | { ok: false; error: string; retryAfterSeconds: number };
+export type LimitResult =
+  | { ok: true }
+  | { ok: false; error: string; code: "daily_limit" | "hourly_limit"; limit: number; retryAfterSeconds: number };
 
 /**
  * The visitor's IP. Behind a host's proxy (Render, Railway, Fly) the socket address is the
@@ -36,6 +38,8 @@ export function takeAnalysis(ip: string, now = Date.now()): LimitResult {
     return {
       ok: false,
       error: "Shop the Look has reached today's limit. Please come back tomorrow.",
+      code: "daily_limit",
+      limit: DAILY_TOTAL,
       retryAfterSeconds: Math.ceil((midnight - now) / 1000),
     };
   }
@@ -46,6 +50,8 @@ export function takeAnalysis(ip: string, now = Date.now()): LimitResult {
     return {
       ok: false,
       error: `You can analyze ${PER_IP_PER_HOUR} looks per hour. Please try again later.`,
+      code: "hourly_limit",
+      limit: PER_IP_PER_HOUR,
       retryAfterSeconds: Math.ceil((recent[0] + HOUR - now) / 1000),
     };
   }
