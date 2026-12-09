@@ -1,6 +1,7 @@
 import "./style.css";
 
 import { getSaved, loadSaved, removeSaved, saveLook } from "./saved.ts";
+import { itemKey, loadItems, removeItem, saveItem, savedKeys } from "./savedItems.ts";
 import { CURRENCIES, type Currency } from "./currencies.ts";
 import { currentLanguage, hasText, t, type TextKey } from "./i18n.ts";
 import { LANGUAGES, type Language } from "./languages.ts";
@@ -387,6 +388,14 @@ function errorPanel(message: string, canRetry = false): string {
 
 type PanelMode = "live" | "shared" | "saved";
 
+const BOOKMARK_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+
+/** Bookmark toggle for one item; filled when the item is in saved items. */
+function bookmarkButton(attr: string, saved: boolean): string {
+  const label = saved ? t("bookmark.remove") : t("bookmark.add");
+  return `<button class="bookmark" ${attr} aria-pressed="${saved}" aria-label="${esc(label)}" title="${esc(label)}">${BOOKMARK_ICON}</button>`;
+}
+
 function resultPanel(look: Look, mode: PanelMode = "live"): string {
   if (look.items.length === 0) {
     return `
@@ -394,6 +403,7 @@ function resultPanel(look: Look, mode: PanelMode = "live"): string {
       <p class="muted">${t("result.noItemsText")}</p>
     `;
   }
+  const keys = savedKeys();
   const rows = look.items
     .map((item, index) => {
       const url = safeUrl(item.url);
@@ -402,7 +412,10 @@ function resultPanel(look: Look, mode: PanelMode = "live"): string {
         <li class="item" data-index="${index}">
           <div class="item-top">
             <span class="cat">${esc(item.category.toUpperCase())}</span>
-            ${item.match === "exact" ? `<span class="tag exact">${t("result.exact")}</span>` : `<span class="tag">${t("result.similar")}</span>`}
+            <span class="item-marks">
+              ${item.match === "exact" ? `<span class="tag exact">${t("result.exact")}</span>` : `<span class="tag">${t("result.similar")}</span>`}
+              ${bookmarkButton(`data-bookmark="${index}"`, keys.has(itemKey(item)))}
+            </span>
           </div>
           <div class="item-main">
             <div>
@@ -605,14 +618,49 @@ function bindActions(container: HTMLElement, look: Look, opts: { photo?: string;
     updateSavedCount();
     location.hash = "#/saved";
   });
+
+  container.querySelectorAll<HTMLButtonElement>("[data-bookmark]").forEach((button) => {
+    const item = look.items[Number(button.dataset.bookmark)];
+    if (!item) return;
+    button.addEventListener("click", async () => {
+      if (button.getAttribute("aria-pressed") === "true") {
+        removeItem(itemKey(item));
+        setBookmark(button, false);
+      } else {
+        button.disabled = true;
+        const ok = await saveItem(item, look.summary, opts.photo);
+        button.disabled = false;
+        setBookmark(button, ok);
+      }
+      updateSavedCount();
+    });
+  });
+}
+
+function setBookmark(button: HTMLButtonElement, saved: boolean) {
+  const label = saved ? t("bookmark.remove") : t("bookmark.add");
+  button.setAttribute("aria-pressed", String(saved));
+  button.setAttribute("aria-label", label);
+  button.title = label;
 }
 
 const savedView = app.querySelector<HTMLElement>("#saved")!;
 const savedCount = app.querySelector<HTMLElement>("#saved-count")!;
 
 function updateSavedCount() {
-  const count = loadSaved().length;
+  const count = loadSaved().length + loadItems().length;
   savedCount.textContent = count ? ` (${count})` : "";
+}
+
+/** LOOKS | ITEMS switch at the top of the saved page. */
+function savedTabs(active: "looks" | "items"): string {
+  const tab = (name: "looks" | "items", href: string, label: string, count: number) =>
+    `<a class="tab${name === active ? " active" : ""}" href="${href}"${name === active ? ' aria-current="page"' : ""}>${label} (${count})</a>`;
+  return `
+    <nav class="tabs">
+      ${tab("looks", "#/saved", t("saved.tabLooks"), loadSaved().length)}
+      ${tab("items", "#/saved/items", t("saved.tabItems"), loadItems().length)}
+    </nav>`;
 }
 
 function showSavedList() {
@@ -620,7 +668,7 @@ function showSavedList() {
   if (list.length === 0) {
     savedView.innerHTML = `
       <div class="saved-list">
-        <p class="label">${t("saved.label")}</p>
+        ${savedTabs("looks")}
         <p class="muted">${t("saved.empty")}</p>
         <a class="btn" href="#/shop">${t("uploadLook")}</a>
       </div>
@@ -642,11 +690,75 @@ function showSavedList() {
     .join("");
   savedView.innerHTML = `
     <div class="saved-list">
-      <p class="label">${t("saved.label")} · ${list.length}</p>
+      ${savedTabs("looks")}
       <p class="hint">${t("saved.kept")}</p>
       <ul class="cards">${cards}</ul>
     </div>
   `;
+}
+
+function showSavedItems() {
+  const items = loadItems();
+  if (items.length === 0) {
+    savedView.innerHTML = `
+      <div class="saved-list">
+        ${savedTabs("items")}
+        <p class="muted">${t("items.empty")}</p>
+      </div>
+    `;
+    return;
+  }
+  // Link each item back to a saved look that contains it, when there is one.
+  const looks = loadSaved();
+  const rows = items
+    .map((s, index) => {
+      const url = safeUrl(s.item.url);
+      const meta = [s.item.brand, s.item.color].filter(Boolean).map(esc).join(" · ");
+      const look = looks.find((l) => l.look.items.some((i) => itemKey(i) === s.key));
+      const from = s.from
+        ? look
+          ? `<a class="from" href="#/saved/${encodeURIComponent(look.id)}">${esc(t("items.from", { look: s.from }))}</a>`
+          : `<span class="from">${esc(t("items.from", { look: s.from }))}</span>`
+        : "";
+      return `
+        <li class="saved-item">
+          ${s.thumb ? `<img class="crop" src="${s.thumb}" alt="" loading="lazy" />` : `<div class="crop crop-blank">${esc(s.item.category.toUpperCase())}</div>`}
+          <div class="saved-item-body">
+            <div class="item-top">
+              <span class="cat">${esc(s.item.category.toUpperCase())}</span>
+              ${bookmarkButton(`data-unsave="${index}"`, true)}
+            </div>
+            <div class="item-main">
+              <div>
+                <p class="name">${esc(s.item.name)}</p>
+                <p class="muted">${meta}</p>
+              </div>
+              <p class="price">${money(s.item.price, s.item.currency)}</p>
+            </div>
+            <div class="item-foot">
+              <span class="muted">${esc(s.item.retailer)}</span>
+              ${url ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${t("result.view")}</a>` : ""}
+            </div>
+            ${from}
+          </div>
+        </li>`;
+    })
+    .join("");
+  savedView.innerHTML = `
+    <div class="saved-list">
+      ${savedTabs("items")}
+      <p class="hint">${t("saved.kept")}</p>
+      <ul class="saved-items">${rows}</ul>
+    </div>
+  `;
+  savedView.querySelectorAll<HTMLButtonElement>("[data-unsave]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const entry = items[Number(button.dataset.unsave)];
+      if (entry) removeItem(entry.key);
+      updateSavedCount();
+      showSavedItems();
+    });
+  });
 }
 
 function showSavedDetail(id: string) {
@@ -661,17 +773,26 @@ function showSavedDetail(id: string) {
     `;
     return;
   }
+  // Bookmarked items come first; the rest keep their order.
+  const keys = savedKeys();
+  const look = {
+    ...saved.look,
+    items: [
+      ...saved.look.items.filter((i) => keys.has(itemKey(i))),
+      ...saved.look.items.filter((i) => !keys.has(itemKey(i))),
+    ],
+  };
   savedView.innerHTML = `
     <section class="look">
       ${photoFigure(saved.thumb, t("alt.saved"))}
       <div class="panel">
         <a class="link back" href="#/saved">${t("saved.all")}</a>
-        ${resultPanel(saved.look, "saved")}
+        ${resultPanel(look, "saved")}
       </div>
     </section>
   `;
-  addPhotoTags(savedView, saved.look);
-  bindActions(savedView, saved.look, { savedId: id });
+  addPhotoTags(savedView, look);
+  bindActions(savedView, look, { savedId: id, photo: saved.thumb });
 }
 
 const settingsView = app.querySelector<HTMLElement>("#settings")!;
@@ -795,6 +916,7 @@ function render() {
     route = "saved";
     const id = decodeURIComponent(hash.slice("saved/".length));
     if (hash === "saved") showSavedList();
+    else if (hash === "saved/items") showSavedItems();
     else showSavedDetail(id);
   } else {
     route = hash === "shop" || hash === "about" || hash === "settings" ? hash : "home";
@@ -812,10 +934,11 @@ function render() {
 
 window.addEventListener("hashchange", render);
 
-// Keep the count and list in step when looks are saved in another tab.
+// Keep the count and lists in step when looks or items are saved in another tab.
 window.addEventListener("storage", () => {
   updateSavedCount();
   if (location.hash === "#/saved") showSavedList();
+  if (location.hash === "#/saved/items") showSavedItems();
 });
 
 /**
@@ -825,6 +948,7 @@ window.addEventListener("storage", () => {
 function retranslate() {
   translateShell();
   if (route === "settings") showSettings();
+  if (route === "saved" || route === "look") render();
   if (!busy && !hasLook) showUpload();
   else if (!busy && shown) showResult(shown.look, shown.image, true);
 }
